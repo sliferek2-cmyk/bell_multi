@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Bell Multi · Sprawdź pliki Bellwright</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1eee5;color:#182f2c;font:16px/1.55 system-ui,sans-serif}
+main{width:min(740px,94%);margin:clamp(16px,5vh,56px) auto}
+header,section{padding:clamp(20px,4vw,36px)}
+header{background:#183c36;color:#fffaf0;border-radius:16px 16px 0 0;position:relative;overflow:hidden}
+header svg{position:absolute;right:4%;bottom:0;width:27%;color:#dfb477}
+header p{max-width:70%;color:#e0e9df;margin:0}
+small{font-size:.77rem;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:#e3bd86}
+h1{font:normal clamp(1.9rem,4vw,2.65rem)/1.14 Georgia,serif;margin:12px 0}
+h2{font-size:1.08rem;margin:0 0 .45rem}
+section{background:#fffdf7;border-radius:0 0 16px 16px;border:1px solid #d6d4c8;border-top:none}
+p{margin:0 0 1rem}
+code{font:600 .94rem/1.4 Consolas,monospace;overflow-wrap:anywhere}
+label,button{padding:12px 19px;font:inherit;font-weight:650;cursor:pointer;border:none;border-radius:7px;display:inline-block;background:#246353;color:white}
+label:hover,button:hover{background:#194b40}
+input:focus-visible+label,button:focus-visible{outline:3px solid #916315;outline-offset:4px}
+input{position:absolute;opacity:0;width:1px;height:1px}
+#drop{padding:18px;border:1px dashed #7b9b84;background:#f1f5ed;border-radius:9px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#drop.over{background:#d6e8d7;border-color:#1e4636}
+#drop span,footer{font-size:.91rem;color:#485950}
+#message{margin:1rem 0 0;overflow-wrap:anywhere}
+#message:empty{margin:0}
+.error{color:#932f17}
+#result{border-top:1px solid #d6d4c8;margin-top:20px;padding-top:18px}
+details{margin-top:14px}
+summary{cursor:pointer;color:#285d50;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:230px;overflow:auto;background:#f3f1ea;font-size:.81rem;padding:1em}
+footer{padding:14px 6px}
+@media(max-width:570px){header svg{display:none}header p{max-width:none}}
+</style>
+<main>
+<header>
+<small>Bell Multi &nbsp; / &nbsp; Diagnostyka</small>
+<h1>Sprawdź pliki Bellwright</h1>
+<p>Znajdź nazwy zasobów osad, graczy i zadań w swojej wersji gry.</p>
+<svg viewBox="0 0 210 128" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+<circle cx="150" cy="33" r="21"/><path d="M1 118Q70 100 105 112T210 104M4 126Q54 111 97 120T205 118M65 107V74L94 45L122 74V116M57 77L94 38L132 77M85 109V87H101V111M74 75H83V83H74ZM106 75H115V83H106ZM129 112V88L150 66L174 88V112M123 92L150 60L179 90M143 114V95H157V114M15 114V91L35 72L55 91V107M10 92L35 66L60 92M28 110V96H40V110M94 37V10L116 17L94 23M193 109V66M193 54L181 79H188L177 96H208L198 79H204Z"/>
+</svg>
+</header>
+<section>
+<h2>1. Wskaż spis plików gry</h2>
+<p>W Steam otwórz folder gry przez <b>Zarządzaj → Przeglądaj pliki lokalne</b>. Obok <code>BellwrightGame.exe</code> znajdź <code>Manifest_UFSFiles_Win64.txt</code>.</p>
+<div id="drop">
+<input type="file" id="file" accept=".txt" aria-label="Wybierz Manifest_UFSFiles_Win64.txt">
+<label for="file">Wybierz manifest</label><span>lub przeciągnij go tutaj</span>
+</div>
+<p role="status" id="message"></p>
+<div id="result" hidden>
+<h2>2. Pobierz raport i załącz go w rozmowie</h2>
+<p id="summary"></p>
+<button type="button" id="save">Pobierz raport TXT</button>
+<details><summary>Podgląd raportu</summary><pre id="preview"></pre></details>
+</div>
+</section>
+<footer>Analiza odbywa się na tym urządzeniu. Strona działa bez internetu i nie wysyła plików. Raport zawiera liczniki i wybrane ścieżki względne. Nie zmienia gry ani zapisów.</footer>
+</main>
+<script id="parser">
+"use strict";
+const groups = [
+  ["Gracze, sieć i zapis", /Player(State|Controller|Character|Data|Profile|Faction|Manager)?|DedicatedServer|GameMode|GameState|GameInstance|Coop|Multiplayer|Replication|SaveGame|ModLogic|OnlineSession/i],
+  ["Osady i własność", /Settlement|Outpost|Village|TownHall|Faction|Affiliation|Ownership|Permission|Claim|Territory|Construction|BuildingManager|Management|Placeable/i],
+  ["Fabuła, zadania i dialogi", /Quest|Campaign|Storyline|StoryManager|Journal|Dialogue|Dialog|Mission|Narrative|Objective|Liberat|Renown|Reputation|Progression|Reward/i]
+];
+
+function decodeManifest(buffer) {
+  const b = new Uint8Array(buffer);
+  // UE builds may use UTF-8 or UTF-16, with or without a byte order mark.
+  let encoding = "utf-8";
+  if ((b[0] === 255 && b[1] === 254) || (b[0] && b[1] === 0)) encoding = "utf-16le";
+  if ((b[0] === 254 && b[1] === 255) || (b[0] === 0 && b[1])) encoding = "utf-16be";
+  const source = new TextDecoder(encoding).decode(buffer);
+  if (source.includes("\0")) throw Error("Plik nie wygląda na manifest tekstowy.");
+  return source;
+}
+
+function analyse(source) {
+  const assets = new Set(), containers = new Set();
+  const buckets = groups.map(() => []);
+  // Keep only paths below a known project content root. Discard local prefixes,
+  // dates, other columns, and anything outside the expected package syntax.
+  const path = /(?:^|\/)(?:Bellwright|Mist)\/Content\/((?:[\p{L}\p{N}_.() +'-]+\/)*[\p{L}\p{N}_.() +'-]+\.(?:uasset|umap|uexp|ubulk|pak|utoc|ucas))(?=["\s]|$)/iu;
+  for (const [raw] of source.matchAll(/[^\r\n]+/g)) {
+    if (raw.length > 2048) continue;
+    const column = raw.split("\t", 1)[0].trim().replaceAll("\\", "/").replace(/^"/, "");
+    const name = path.exec(column)?.[1];
+    if (!name || name.length > 500 || /(?:^|\/)(?:\.{1,2}|Developers|Collections|__ExternalActors__|__ExternalObjects__)(?:\/|$)/i.test(name)) continue;
+    if (/\.(pak|ucas|utoc)$/i.test(name)) { containers.add(name); continue; }
+    const asset = name.replace(/\.[^.]+$/, "");
+    if (assets.has(asset)) continue;
+    assets.add(asset);
+    if (/(?:^|\/)(?:Audio|Sounds?|VO|Voice|Textures?|Materials?|Meshes|Cinematics|VFX|Animations?)(?:\/|$)/i.test(asset)) continue;
+    const base = asset.split("/").pop();
+    if (/^(T|M|MI|SM|SK|SFX|A|AN|S|NS|AM|ABP|Anim|FX|Sound|Icon)_/i.test(base)) continue;
+    const priority = /Manager|Component|Subsystem|Library|PlayerState|GameMode|GameState|Controller|SaveGame|ModLogic|Affiliation|Ownership|Journal|QuestLog|Replication/i.test(base) ? 0
+      : /^(BP|BPI|DT|DA|ST|E|WBP|S)_/i.test(base) ? 1 : 2;
+    groups.forEach(([, pattern], i) => {
+      if (pattern.test(asset)) buckets[i].push({asset, priority:priority + (pattern.test(base) ? 0 : 3)});
+    });
+  }
+  if (!assets.size && !containers.size) throw Error("Brak rozpoznanych wpisów Bellwright. Sprawdź, czy to Manifest_UFSFiles_Win64.txt. Jeśli tak, podaj w rozmowie dwie przykładowe linie bez ścieżek prywatnych.");
+  const output = ["Bell Multi | UFS v1", "Pakiety zasobów: " + assets.size, "Pliki kontenerów: " + containers.size];
+  let selected = 0;
+  buckets.forEach((bucket, i) => {
+    bucket.sort((a,b) => a.priority - b.priority || (a.asset < b.asset ? -1 : a.asset > b.asset ? 1 : 0));
+    const top = bucket.slice(0, 160);
+    output.push("", groups[i][0] + " (" + top.length + " z " + bucket.length + ")");
+    for (const entry of top) output.push("/Game/" + entry.asset);
+    selected += top.length;
+  });
+  const note = !assets.size ? "Spis zawiera tylko kontenery. Potrzebna będzie analiza w edytorze."
+    : !selected ? "Brak nazw pasujących do filtrów. Nie przesądza to o dostępności funkcji."
+    : "Nazwy wskazują, czego szukać w edytorze. Nie potwierdzają dostępności funkcji.";
+  output.push("", note, "");
+  return {count:assets.size, selected, report:output.join("\r\n"), note};
+}
+</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const input = byId("file"), drop = byId("drop"), message = byId("message");
+let revision = 0, report = "";
+async function openFile(file) {
+  const token = ++revision;
+  byId("result").hidden = true;
+  byId("preview").textContent = report = "";
+  message.className = "";
+  message.textContent = "Czytam manifest…";
+  try {
+    if (!file || !/^Manifest_UFSFiles_Win64(?: \(\d+\))?\.txt$/i.test(file.name))
+      throw Error("Wybierz jeden plik Manifest_UFSFiles_Win64.txt. Pomiń pliki NonUFS i Debug.");
+    if (!file.size || file.size > 128*1024*1024) throw Error("Plik jest pusty lub przekracza 128 MB.");
+    const buffer = await file.arrayBuffer();
+    if (token !== revision) return;
+    const info = analyse(decodeManifest(buffer));
+    report = info.report;
+    message.textContent = "Pakiety zasobów: " + info.count.toLocaleString("pl-PL") + ". Wpisy w raporcie: " + info.selected + ".";
+    byId("summary").textContent = info.note;
+    byId("preview").textContent = report;
+    byId("result").hidden = false;
+  } catch (e) {
+    if (token !== revision) return;
+    message.textContent = e instanceof DOMException ? "Nie udało się odczytać pliku. Wybierz go ponownie." : e.message;
+    message.className = "error";
+  }
+}
+input.addEventListener("change", () => { if (input.files.length) openFile(input.files[0]); input.value = ""; });
+for (const type of ["dragover","drop"]) window.addEventListener(type, e => e.preventDefault());
+drop.addEventListener("dragover", () => drop.classList.add("over"));
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => {
+  drop.classList.remove("over");
+  openFile(e.dataTransfer.files.length === 1 ? e.dataTransfer.files[0] : null);
+});
+byId("save").addEventListener("click", () => {
+  if (!report) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff",report], {type:"text/plain;charset=utf-8"}));
+  a.download = "bell_multi-raport.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+</script>
+</html>
