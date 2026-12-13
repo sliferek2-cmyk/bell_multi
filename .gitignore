@@ -1,0 +1,22 @@
+# Game, server and editor data stay local.
+Manifest_*.txt
+bell_multi-raport*.txt
+*.sav
+*.bak
+*.ini
+*.log
+*.pak
+*.utoc
+*.ucas
+*.sig
+*.pdb
+*.exe
+*.dll
+*.zip
+.env*
+Saved/
+Binaries/
+Intermediate/
+DerivedDataCache/
+node_modules/
+__pycache__/
