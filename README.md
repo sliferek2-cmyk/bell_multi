@@ -2,9 +2,26 @@
 
 Projekt dla **co najmniej trzech osób na jednym serwerze dedykowanym Bellwright**. Każdy gracz ma móc budować we własnej osadzie i osobno przechodzić całą fabułę oraz zadania poboczne. Wersja klienta zgłoszona do pierwszej próby to `0.0.56036 (55934)` na Windows.
 
-**Etap prac** — dostępne są narzędzie do analizy manifestu i testowy model reguł. Nie ma jeszcze paczki do instalacji w grze. Pełne rozdzielenie fabuły wymaga weryfikacji w ModKicie i próby na osobnym świecie testowym.
+**Etap prac** — dostępne są dwa narzędzia diagnostyczne i testowy model reguł. Nie ma jeszcze paczki do instalacji w grze. Pełne rozdzielenie fabuły wymaga weryfikacji w ModKicie i próby na osobnym świecie testowym.
 
-## Jak przygotować raport bez ModKitu
+## Sprawdzenie nazw funkcji bez ModKitu
+
+Jeśli masz już raport z manifestu, ten krok pozwala szukać nazw funkcji i pól związanych z graczami, osadami i zadaniami. Nie musisz ponownie analizować manifestu.
+
+1. [Pobierz aktualny ZIP](https://github.com/sliferek2-cmyk/bell_multi/archive/refs/heads/main.zip), rozpakuj go i otwórz **Sprawdz-Funkcje.html** w Edge lub Chrome.
+2. W Steam kliknij Bellwright prawym przyciskiem, wybierz **Zarządzaj → Przeglądaj pliki lokalne**. Następnie przejdź do **Bellwright → Binaries → Win64**.
+3. Wskaż lokalny plik **BellwrightGame-Win64-Shipping.pdb**. Może zajmować ponad 2 GB. Czytnik przetwarza tabelę symboli partiami. Nie otwiera pliku EXE, procesu gry ani zapisu.
+4. Sprawdź podgląd, kliknij **Pobierz raport TXT** i przekaż wyłącznie `bell_multi-funkcje.txt` w rozmowie. Jeśli czytnik zgłosi błąd, wystarczy jego treść. Nie przesyłaj pliku PDB.
+
+Czytnik obsługuje format [MSF 7 i wybrane rekordy CodeView](https://llvm.org/docs/PDB/). Rozpoznaje wybrane nazwy wygenerowane przez Unreal Header Tool. W nawiasach kwadratowych pokazuje znalezione etykiety pól, bez typów, kierunku i kolejności argumentów. Raport nie zawiera ścieżek, adresów ani wartości z gry. Zestaw nazw może być niepełny, zwłaszcza gdy wydanie gry ma ograniczone symbole. Samo występowanie nazwy nie potwierdza możliwości wywołania funkcji w Blueprintach.
+
+Podczas analizy szukamy odpowiedzi na trzy pytania.
+
+- Czy serwer potrafi wskazać konkretnego budowniczego i osadę w chwili zakończenia budowy?
+- Czy funkcje przyjmowania, sprawdzania i kończenia zadania rozróżniają graczy należących do tej samej frakcji?
+- Czy po odtworzeniu świata można powiązać właściciela z jego osadą, etapem zadania i otrzymaną nagrodą?
+
+## Raport z manifestu
 
 1. [Pobierz projekt ZIP](https://github.com/sliferek2-cmyk/bell_multi/archive/refs/heads/main.zip), rozpakuj go i otwórz **Sprawdz-Bellwright.html** w Edge, Chrome lub Firefox.
 2. W bibliotece Steam kliknij Bellwright prawym przyciskiem, wybierz **Zarządzaj → Przeglądaj pliki lokalne**. Przeciągnij do otwartej strony **Manifest_UFSFiles_Win64.txt** z folderu obok `BellwrightGame.exe`. Wystarczy jedna kopia z komputera gracza.
@@ -24,6 +41,12 @@ Plik [prototype/world.mjs](prototype/world.mjs) opisuje zachowanie serwera na fi
 - Funkcje modelu przyjmują zdarzenia już sprawdzone przez serwer. Docelowo serwer musi ustalać tożsamość z połączenia i sam potwierdzać realizację celu. Model nie obsługuje sieci, plików zapisu gry ani dialogów.
 
 Testy dla osób rozwijających projekt wymagają Node.js 20 lub nowszego. W katalogu projektu uruchom `node --test`. Narzędzie HTML działa bez Node.js.
+
+### Scenariusz z budową
+
+A i B przyjmują przykładowe zadanie budowy kurnika. C jeszcze go nie przyjmuje. Po ukończeniu budowy przez A tylko A może zdać relację i otrzymać nagrodę. Po wznowieniu świata B nadal jest przed budową, a C może dopiero przyjąć zadanie. Ponowne dostarczenie tego samego zdarzenia nie zalicza następnej budowy.
+
+To uproszczony scenariusz do testowania reguł. Funkcja `constructionCompleted` zakłada, że wiarygodne identyfikatory budowniczego, osady, budynku i typu dostarcza serwer. Trzeba jeszcze ustalić, czy gra udostępnia te dane, szczególnie gdy budowę kończy mieszkaniec lub miejsce zadania jest wspólne.
 
 ## Próba w grze
 

@@ -75,6 +75,11 @@ export function accept(state, playerId, definition) {
 
 export function advance(state, playerId, questId, stageIndex, objective) {
   const p = profile(state, playerId);
+  if (typeof objective === "string" && objective.startsWith("build:")) return false;
+  return applyStage(p, questId, stageIndex, objective);
+}
+
+function applyStage(p, questId, stageIndex, objective) {
   const quest = p.journal.find(q => q.questId === id(questId));
   if (!quest) throw Error("quest not accepted");
   if (quest.done || stageIndex !== quest.next || quest.stages[quest.next] !== objective)
@@ -86,4 +91,18 @@ export function advance(state, playerId, questId, stageIndex, objective) {
     p.rewards.push(quest.questId);
   }
   return true;
+}
+
+// A server-confirmed completion, not the initial placement of a building.
+// One building can satisfy one current step in each eligible personal quest.
+// Never infer the builder from the closest character or from the shared faction.
+export function constructionCompleted(state, playerId, settlementId, buildingId, kind) {
+  const objective = "build:" + id(kind);
+  const p = profile(state, playerId);
+  if (!build(state, playerId, settlementId, buildingId)) return [];
+  const advanced = [];
+  for (const q of p.journal) {
+    if (applyStage(p,q.questId,q.next,objective)) advanced.push(q.questId);
+  }
+  return advanced;
 }

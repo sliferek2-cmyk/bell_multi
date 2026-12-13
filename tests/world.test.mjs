@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {newWorld, restore, join, privateView, found, build, accept, advance} from "../prototype/world.mjs";
+import {newWorld, restore, join, privateView, found, build, accept, advance, constructionCompleted} from "../prototype/world.mjs";
 
 const intro = {id:"story-1", stages:["talk", "report"]};
 const chapter2 = {id:"story-2", requires:[intro.id], stages:["meet"]};
@@ -72,4 +72,37 @@ test("fourth player joins later without inheriting anything", () => {
   assert.throws(() => found(w,"D","town-A"), /conflict/);
   assert.ok(found(w,"D","town-D"));
   assert.equal(w.players.length,4);
+});
+
+test("only the owner's confirmed construction advances their active task", () => {
+  const w = threePlayers();
+  const task = {id:"farm", stages:["build:coop","report"]};
+  accept(w,"A",task);
+  accept(w,"B",task);
+  assert.equal(advance(w,"A","farm",0,"build:coop"),false);
+  assert.throws(() => constructionCompleted(w,"A","town-B","coop-A","coop"), /owner/);
+  assert.deepEqual(constructionCompleted(w,"A","town-A","mill","mill"),[]);
+  assert.deepEqual(constructionCompleted(w,"A","town-A","coop-A","coop"),["farm"]);
+  assert.throws(() => constructionCompleted(w,"B","town-B","coop-A","coop"), /conflict/);
+  assert.equal(advance(w,"A","farm",1,"report"),true);
+  assert.equal(advance(w,"B","farm",1,"report"),false);
+  const loaded = restore(JSON.stringify(w),"world-a");
+  for (const p of ["C","B","A"]) join(loaded,p);
+  assert.deepEqual(privateView(loaded,"A").rewards,["farm"]);
+  assert.equal(privateView(loaded,"B").journal.find(q => q.questId === "farm").next,0);
+  assert.equal(privateView(loaded,"C").journal.some(q => q.questId === "farm"),false);
+  assert.ok(accept(loaded,"C",task));
+  assert.deepEqual(constructionCompleted(loaded,"B","town-B","coop-B","coop"),["farm"]);
+  assert.deepEqual(constructionCompleted(loaded,"C","town-C","coop-C","coop"),["farm"]);
+});
+
+test("replayed construction cannot count twice across restarts", () => {
+  const w = threePlayers();
+  accept(w,"A",{id:"farming", stages:["build:coop","build:coop"]});
+  constructionCompleted(w,"A","town-A","first","coop");
+  const loaded = restore(JSON.stringify(w),"world-a");
+  assert.deepEqual(constructionCompleted(loaded,"A","town-A","first","coop"),[]);
+  assert.deepEqual(privateView(loaded,"A").rewards,[]);
+  assert.deepEqual(constructionCompleted(loaded,"A","town-A","second","coop"),["farming"]);
+  assert.deepEqual(privateView(loaded,"A").rewards,["farming"]);
 });

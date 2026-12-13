@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Bell Multi · Funkcje gry</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1eee5;color:#182f2c;font:16px/1.55 system-ui,sans-serif}
+main{width:min(740px,94%);margin:clamp(16px,5vh,56px) auto}
+header,section{padding:clamp(20px,4vw,36px)}
+header{background:#183c36;color:#fffaf0;border-radius:16px 16px 0 0;position:relative;overflow:hidden}
+header svg{position:absolute;right:4%;bottom:0;width:27%;color:#dfb477}
+header p{max-width:70%;color:#e0e9df;margin:0}
+small{font-size:.77rem;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:#e3bd86}
+h1{font:normal clamp(1.9rem,4vw,2.65rem)/1.14 Georgia,serif;margin:12px 0}
+h2{font-size:1.08rem;margin:0 0 .45rem}
+section{background:#fffdf7;border-radius:0 0 16px 16px;border:1px solid #d6d4c8;border-top:none}
+p{margin:0 0 1rem}
+code{font:600 .94rem/1.4 Consolas,monospace;overflow-wrap:anywhere}
+label,button{padding:12px 19px;font:inherit;font-weight:650;cursor:pointer;border:none;border-radius:7px;display:inline-block;background:#246353;color:white}
+label:hover,button:hover{background:#194b40}
+input:focus-visible+label,button:focus-visible{outline:3px solid #916315;outline-offset:4px}
+input{position:absolute;opacity:0;width:1px;height:1px}
+#drop{padding:18px;border:1px dashed #7b9b84;background:#f1f5ed;border-radius:9px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#drop.over{background:#d6e8d7;border-color:#1e4636}
+#drop span,footer{font-size:.91rem;color:#485950}
+#message{margin:1rem 0 0;overflow-wrap:anywhere}
+#message:empty{margin:0}
+.error{color:#932f17}
+#result{border-top:1px solid #d6d4c8;margin-top:20px;padding-top:18px}
+details{margin-top:14px}
+summary{cursor:pointer;color:#285d50;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:230px;overflow:auto;background:#f3f1ea;font-size:.81rem;padding:1em}
+footer{padding:14px 6px}
+@media(max-width:570px){header svg{display:none}header p{max-width:none}}
+</style>
+<main>
+<header>
+<small>Bell Multi &nbsp; / &nbsp; Diagnostyka 02</small>
+<h1>Funkcje gry</h1>
+<p>Sprawdź, jakie nazwy funkcji dotyczą osad, graczy i zadań w Bellwright.</p>
+<svg viewBox="0 0 210 128" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+<circle cx="150" cy="33" r="21"/><path d="M1 118Q70 100 105 112T210 104M4 126Q54 111 97 120T205 118M65 107V74L94 45L122 74V116M57 77L94 38L132 77M85 109V87H101V111M74 75H83V83H74ZM106 75H115V83H106ZM129 112V88L150 66L174 88V112M123 92L150 60L179 90M143 114V95H157V114M15 114V91L35 72L55 91V107M10 92L35 66L60 92M28 110V96H40V110M94 37V10L116 17L94 23M193 109V66M193 54L181 79H188L177 96H208L198 79H204Z"/>
+</svg>
+</header>
+<section>
+<h2>1. Wskaż plik z symbolami gry</h2>
+<p>W folderze gry przejdź do <code>Bellwright → Binaries → Win64</code>. Wybierz <code>BellwrightGame-Win64-Shipping.pdb</code>. Plik może zajmować ponad 2 GB. Zostanie na Twoim komputerze.</p>
+<div id="drop">
+<input type="file" id="file" accept=".pdb" aria-label="Wybierz BellwrightGame-Win64-Shipping.pdb">
+<label for="file">Wybierz plik PDB</label><span>lub przeciągnij go tutaj</span>
+</div>
+<progress id="progress" aria-label="Odczyt tabeli symboli" hidden max="100" style="width:100%;margin-top:16px;accent-color:#246353"></progress>
+<p role="status" id="message"></p>
+<div id="result" hidden>
+<h2>2. Pobierz raport i załącz go w rozmowie</h2>
+<p id="summary"></p>
+<button type="button" id="save">Pobierz raport TXT</button>
+<details><summary>Podgląd raportu</summary><pre id="preview"></pre></details>
+</div>
+</section>
+<footer>Czytnik działa lokalnie i bez internetu. Czyta wybrane fragmenty pliku PDB. Nie uruchamia gry i niczego nie wysyła. Raport zawiera tylko wybrane nazwy klas, funkcji i pól oraz licznik.</footer>
+</main>
+<script id="reader">
+"use strict";
+// MSF 7 / CodeView format: https://llvm.org/docs/PDB/
+// Read only the directory, DBI header and the symbol records stream.
+// Package files, game saves, the running game and the EXE are never opened.
+const ascii = new TextDecoder("latin1");
+const check = ok => {
+  if (!ok) throw Error("Nieobsługiwany lub niepełny plik PDB. Sprawdź, czy wybrano wersję dołączoną do gry.");
+};
+
+async function symbols(file) {
+  async function bytes(offset, length) {
+    check(offset >= 0 && length > 0 && offset + length <= file.size);
+    const data = await file.slice(offset,offset+length).arrayBuffer();
+    check(data.byteLength === length);
+    return new Uint8Array(data);
+  }
+  const header = await bytes(0,56);
+  check(ascii.decode(header.subarray(0,32)) === "Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+  const superblock = new DataView(header.buffer);
+  const size = superblock.getUint32(32,true);
+  check([512,1024,2048,4096,8192,16384,32768,65536].includes(size));
+  const count = superblock.getUint32(40,true);
+  const dirBytes = superblock.getUint32(44,true);
+  const map = superblock.getUint32(52,true);
+  const pages = length => Math.ceil(length/size);
+  check(count*size <= file.size && dirBytes >= 20 && dirBytes <= 32*1024*1024);
+  check(pages(dirBytes)*4 <= size && map > 0 && map < count);
+
+  // The pages of each stream can be out of order. Limit each read to 4 MiB.
+  async function* chunks(list, length) {
+    check(pages(length) === list.length);
+    for (let i=0; i<list.length;) {
+      const first = list[i];
+      let run = 1;
+      while (i+run < list.length && list[i+run] === first+run && (run+1)*size <= 4194304) run++;
+      check(first > 0 && first+run <= count);
+      yield await bytes(first*size, Math.min(run*size, length-i*size));
+      i += run;
+    }
+  }
+  const mapData = await bytes(map*size,pages(dirBytes)*4);
+  const dir = new Uint8Array(dirBytes);
+  let position = 0;
+  for await (const chunk of chunks(new Uint32Array(mapData.buffer),dirBytes)) {
+    dir.set(chunk,position);
+    position += chunk.length;
+  }
+  check(dirBytes % 4 === 0);
+  const index = new Uint32Array(dir.buffer);
+  const streams = index[0];
+  check(streams >= 4 && streams+1 <= index.length);
+  function stream(number) {
+    check(number < streams);
+    const length = index[1+number];
+    check(length !== 0xffffffff && length > 0 && length <= file.size);
+    let at = 1+streams;
+    for (let i=0; i<number; i++) {
+      if (index[1+i] !== 0xffffffff) at += pages(index[1+i]);
+    }
+    check(at+pages(length) <= index.length);
+    return {length, list:index.subarray(at,at+pages(length))};
+  }
+  const dbi = stream(3);
+  check(dbi.length >= 64 && dbi.list[0] > 0 && dbi.list[0] < count);
+  const info = await bytes(dbi.list[0]*size,64);
+  const symIndex = new DataView(info.buffer).getUint16(20,true);
+  if (symIndex === 0xffff) throw Error("Ta wersja PDB nie zawiera tabeli symboli. Potrzebny będzie ModKit.");
+  check(symIndex >= 4);
+  const sym = stream(symIndex);
+  return {length:sym.length, chunks:chunks(sym.list,sym.length)};
+}
+
+// Keep only names of Unreal-generated function records and field labels.
+// No undecoded symbol, type encoding, address, path or parameter value is returned.
+function collect(name, entries) {
+  let owner, fn, field;
+  let m = /^\?exec([A-Za-z]\w{0,127})@([AU][A-Za-z]\w{0,100})@@/.exec(name);
+  if (m) {
+    [,fn,owner] = m;
+  } else if ((m = /^([AU][A-Za-z]\w{0,100})::exec([A-Za-z]\w{0,127})$/.exec(name))) {
+    [,owner,fn] = m;
+  } else if ((m = /^\?NewProp_(\w{1,80})@Z_Construct_UFunction_([AU][A-Za-z0-9]{1,100})_(\w{1,128})_Statics@@/.exec(name))) {
+    [,field,owner,fn] = m;
+  } else if ((m = /^\??Z_Construct_UFunction_([AU][A-Za-z0-9]{1,100})_(\w{1,128})_Statics::NewProp_(\w{1,80})$/.exec(name))) {
+    [,owner,fn,field] = m;
+  } else if ((m = /^\??Z_Construct_UFunction_([AU][A-Za-z0-9]{1,100})_(\w{1,128})(?:@@|$)/.exec(name))) {
+    [,owner,fn] = m;
+  } else return;
+  if (!/^[AU](Mist|Oasis|Bellwright|Quest|Settlement|Placeable|Village|Outpost|Faction|TownHall|BuildingConstruction)/.test(owner)) return;
+  const key = owner + "." + fn;
+  if (!/Quest|Objective|Campaign|Journal|Story|Dialog|Reward|Liberat|Settlement|Affiliation|Faction|Village|Placeable|Outpost|TownHall|Building|Construction|Ownership|GameMode|GameState|PlayerState|PlayerController|SaveGame|PlayerProfile|ModLogic/i.test(key)) return;
+  if (/Password|Token|Secret|Credential|Login|SessionKey|Debug|Admin|Cheat|VoiceChat|BanPlayer/i.test(key)) return;
+  if (!entries.has(key)) {
+    check(entries.size < 30000);
+    entries.set(key,new Set());
+  }
+  if (field && field !== "ReturnValue" && !/(_Inner|_Key|_Value|_Underlying|_ElementProp)$/.test(field) && entries.get(key).size < 24)
+    entries.get(key).add(field);
+}
+
+async function inspect(file, progress = () => {}) {
+  const stream = await symbols(file);
+  const entries = new Map();
+  let pending = new Uint8Array(0), seen = 0;
+  for await (const block of stream.chunks) {
+    let buf = block;
+    if (pending.length) {
+      buf = new Uint8Array(pending.length+block.length);
+      buf.set(pending);
+      buf.set(block,pending.length);
+    }
+    const view = new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
+    let pos = 0;
+    while (pos + 4 <= buf.length) {
+      const length = view.getUint16(pos,true)+2, kind = view.getUint16(pos+2,true);
+      check(length >= 4);
+      const end = pos+length;
+      if (end > buf.length) break;
+      // S_PUB32, S_PROCREF, S_LPROCREF, S_GDATA32 and S_LDATA32 use the same name offset.
+      if (length >= 16 && (kind === 0x110e || kind === 0x1125 || kind === 0x1127 || kind === 0x110d || kind === 0x110c)) {
+        const begin = pos+14;
+        const c = buf[begin];
+        if ((c===63 && [101,90,78].includes(buf[begin+1])) || c===90 || c===65 || c===85) {
+          const bounded = buf.subarray(begin,Math.min(end,begin+512));
+          const nul = bounded.indexOf(0);
+          if (nul > 0) collect(ascii.decode(bounded.subarray(0,nul)),entries);
+        }
+      }
+      pos = end;
+    }
+    pending = buf.slice(pos);
+    seen += block.length;
+    progress(Math.round(100*seen/stream.length));
+  }
+  check(!pending.length);
+  const lines = ["Bell Multi | Unreal • PDB v1","Wybrane nazwy funkcji: "+entries.size,
+    "W nawiasach kwadratowych widnieją znalezione etykiety pól, bez typów i kolejności.",
+    "Nazwy nie potwierdzają dostępności z Blueprintów ani działania na serwerze.",""];
+  for (const key of [...entries.keys()].sort()) {
+    const labels = [...entries.get(key)].sort();
+    lines.push(key + (labels.length ? " [" + labels.join(", ") + "]" : ""));
+  }
+  if (!entries.size) lines.push("Brak pasujących nazw w tabeli symboli. Wynik nierozstrzygający.");
+  return {count:entries.size, report:lines.join("\r\n") + "\r\n"};
+}
+</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const input = byId("file"), drop = byId("drop"), message = byId("message");
+let revision = 0, report = "";
+async function openFile(file) {
+  const token = ++revision;
+  byId("result").hidden = true;
+  byId("preview").textContent = report = "";
+  message.className = "";
+  const bar = byId("progress");
+  bar.hidden = true;
+  bar.value = 0;
+  try {
+    if (!file || !/^BellwrightGame-Win64-Shipping\.pdb$/i.test(file.name))
+      throw Error("Wybierz jeden plik BellwrightGame-Win64-Shipping.pdb z folderu Win64.");
+    message.textContent = "Czytam tabelę symboli. Możesz zamknąć kartę, aby przerwać.";
+    bar.hidden = false;
+    const info = await inspect(file, n => {
+      if (token !== revision) throw Error("Przerwano odczyt.");
+      bar.value = n;
+    });
+    if (token !== revision) return;
+    report = info.report;
+    message.textContent = "Liczba znalezionych nazw funkcji: " + info.count.toLocaleString("pl-PL") + ".";
+    byId("summary").textContent = info.count ? "Nazwy pomagają zaplanować testy w ModKicie. Sprawdź podgląd i prześlij tylko plik bell_multi-funkcje.txt." : "Brak pasujących nazw w tabeli symboli. Do dalszej weryfikacji będzie potrzebny ModKit.";
+    byId("preview").textContent = report;
+    byId("result").hidden = false;
+  } catch (e) {
+    if (token !== revision) return;
+    message.textContent = e instanceof DOMException ? "Nie udało się odczytać pliku. Wybierz go ponownie." : e.message;
+    message.className = "error";
+  } finally {
+    if (token === revision) bar.hidden = true;
+  }
+}
+input.addEventListener("change", () => { if (input.files.length) openFile(input.files[0]); input.value = ""; });
+for (const type of ["dragover","drop"]) window.addEventListener(type, e => e.preventDefault());
+drop.addEventListener("dragover", () => drop.classList.add("over"));
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => {
+  drop.classList.remove("over");
+  openFile(e.dataTransfer.files.length === 1 ? e.dataTransfer.files[0] : null);
+});
+byId("save").addEventListener("click", () => {
+  if (!report) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff",report], {type:"text/plain;charset=utf-8"}));
+  a.download = "bell_multi-funkcje.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+</script>
+</html>

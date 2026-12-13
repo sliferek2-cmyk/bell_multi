@@ -1,6 +1,7 @@
 # Game, server and editor data stay local.
 Manifest_*.txt
 bell_multi-raport*.txt
+bell_multi-funkcje*.txt
 *.sav
 *.bak
 *.ini
